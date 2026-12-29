@@ -1,0 +1,30 @@
+name: build-smooth
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: fursonek/smooth
+          ref: ae89998c32de8b7a9b73b1e7fa9eeafa809a644d
+          persist-credentials: false
+      - name: Coloured icon glow
+        shell: python
+        run: |
+          p = "crates/shapes/src/color.rs"
+          s = open(p, encoding="utf-8").read()
+          for old, new in [("glow: Color::WHITE.alpha(0.065),", "glow: accent.alpha(0.24),"),
+                           ("glow: Color::BLACK.alpha(0.045),", "glow: accent.alpha(0.18),")]:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          open(p, "w", encoding="utf-8", newline="").write(s)
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked -p smooth-shell
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-glow
+          path: target/release/smooth.exe
