@@ -15,7 +15,114 @@ jobs:
       - name: Light bar, coloured glow, water ripple
         shell: python
         run: |
+          def sub(path, old, nename: build-smooth
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: fursonek/smooth
+          ref: ae89998c32de8b7a9b73b1e7fa9eeafa809a644d
+          persist-credentials: false
+      - name: Light bar, coloured glow, water ripple
+        shell: python
+        run: |
           def sub(path, old, new):
+              s = open(path, encoding="utf-8", newline="").read()
+              if "\r\n" in s:
+                  old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+              assert s.count(old) == 1, (path, old)
+              open(path, "w", encoding="utf-8", newline="").write(s.replace(old, new))
+
+          col = "crates/shapes/src/color.rs"
+          sub(col, "glow: Color::WHITE.alpha(0.065),", "glow: accent.alpha(0.24),")
+          sub(col, "glow: Color::BLACK.alpha(0.045),", "glow: accent.alpha(0.18),")
+          sub(col, "strength.clamp(0.3, 0.95)", "strength.clamp(0.05, 0.95)")
+          sub("crates/core/src/config.rs", "self.look.tint.clamp(0.3, 0.95)", "self.look.tint.clamp(0.05, 0.95)")
+
+          # water drop under the pointer
+          sf = "crates/shell/src/surface.rs"
+          sub(sf, "    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {\n", """    pub fn ripple(&mut self, cx: &Cx, p: Place) -> Result<()> {
+                  let k = cx.scale;
+                  let time = cx.motion.bloom().mul_f32(1.8);
+                  let Some((r, q)) = self.spot(p).and_then(|s| Some((s.r, s.glow?))) else { return Ok(()) };
+                  if time.is_zero() {
+                      return Ok(());
+                  }
+                  let (host, above): (_, Visual) = match self.part(p) {
+                      Some(b) => (b.scroller.clone(), b.hover.visual.cast()?),
+                      _ => (self.root.clone(), self.chrome.visual.cast()?),
+                  };
+                  let centre = ((r.x + r.w / 2.0) * k, (r.y + r.h / 2.0) * k);
+                  let v = play::bloom(cx.gfx, px(r, k), q * k, centre, cx.st.pal.accent.alpha(0.4), time)?;
+                  host.Children()?.InsertAbove(&v, &above)?;
+                  self.gone.push((host, v.cast()?, Instant::now() + time));
+                  Ok(())
+              }
+
+              pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+          """)
+          sub("crates/shell/src/input.rs", """        if let Some((_, slot, place)) = hit {
+                      let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+                      if let (Slot::Bar(i), true)""", """        if let Some((_, slot, place)) = hit {
+                      let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                          if let Some(p) = place {
+                              let _ = s.page.ripple(cx, p);
+                          }
+                          s.page.hover(cx, place)
+                      });
+                      if let (Slot::Bar(i), true)""")
+
+          # no glass under the bar: only the icons and their shadows
+          gl = "crates/compose/src/glass.rs"
+          sub(gl, "    /// Only what is in it can be seen, because it lies on glass that is there for several.\n", """    /// No panel, no line: what is in it floats on the wallpaper.
+              pub fn ghost(&self, on: bool) -> Result<()> {
+                  if self.backdrop.IsVisible()? != on {
+                      return Ok(());
+                  }
+                  let parts: [Visual; 5] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.veil.cast()?, self.rim.cast()?];
+                  parts.iter().try_for_each(|v| v.SetIsVisible(!on))
+              }
+              /// Only what is in it can be seen, because it lies on glass that is there for several.
+          """)
+          gf = "crates/compose/src/gfx.rs"
+          s = open(gf, encoding="utf-8").read()
+          assert s.count("impl Layer {") == 1
+          sub(gf, "impl Layer {", """impl Layer {
+              /// A soft shadow in the shape of what is painted. It moves and grows with it.
+              pub fn shade(&self, k: f32) -> windows::core::Result<()> {
+                  let shadow = self.gfx.compositor.CreateDropShadow()?;
+                  shadow.SetMask(&self.brush)?;
+                  shadow.SetBlurRadius(9.0 * k)?;
+                  shadow.SetOffset(windows_numerics::Vector3 { X: 0.0, Y: 4.0 * k, Z: 0.0 })?;
+                  shadow.SetOpacity(0.7)?;
+                  self.visual.SetShadow(&shadow)
+              }
+          """)
+          sub(sf, "    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {\n        let k = cx.scale;\n", """    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+                  let k = cx.scale;
+                  let island = matches!(w, What::Island(_));
+                  glass.ghost(island)?;
+                  if island {
+                      self.chrome.shade(k)?;
+                  }
+          """)
+          sub(sf, "                        holder.Children()?.InsertAtTop(&l.visual)?;\n                        kids.InsertAtTop(&holder)?;\n", """                        holder.Children()?.InsertAtTop(&l.visual)?;
+                                  kids.InsertAtTop(&holder)?;
+                                  l.shade(k)?;
+          """)
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked -p smooth-shell
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-v3
+          path: target/release/smooth.exe
+w):
               s = open(path, encoding="utf-8", newline="").read()
               if "\r\n" in s:
                   old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
