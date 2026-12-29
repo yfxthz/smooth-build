@@ -12,16 +12,54 @@ jobs:
           repository: fursonek/smooth
           ref: ae89998c32de8b7a9b73b1e7fa9eeafa809a644d
           persist-credentials: false
-      - name: Coloured icon glow
+      - name: Light bar, coloured glow, water ripple
         shell: python
         run: |
-          p = "crates/shapes/src/color.rs"
-          s = open(p, encoding="utf-8").read()
-          for old, new in [("glow: Color::WHITE.alpha(0.065),", "glow: accent.alpha(0.24),"),
-                           ("glow: Color::BLACK.alpha(0.045),", "glow: accent.alpha(0.18),")]:
-              assert s.count(old) == 1, old
-              s = s.replace(old, new)
-          open(p, "w", encoding="utf-8", newline="").write(s)
+          def sub(path, old, new):
+              s = open(path, encoding="utf-8", newline="").read()
+              if "\r\n" in s:
+                  old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+              assert s.count(old) == 1, (path, old)
+              open(path, "w", encoding="utf-8", newline="").write(s.replace(old, new))
+
+          col = "crates/shapes/src/color.rs"
+          sub(col, "glow: Color::WHITE.alpha(0.065),", "glow: accent.alpha(0.24),")
+          sub(col, "glow: Color::BLACK.alpha(0.045),", "glow: accent.alpha(0.18),")
+          sub(col, "strength.clamp(0.3, 0.95)", "strength.clamp(0.05, 0.95)")
+          sub("crates/core/src/config.rs", "self.look.tint.clamp(0.3, 0.95)", "self.look.tint.clamp(0.05, 0.95)")
+
+          # water drop under the pointer
+          sf = "crates/shell/src/surface.rs"
+          sub(sf, "    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {\n", """    pub fn ripple(&mut self, cx: &Cx, p: Place) -> Result<()> {
+                  let k = cx.scale;
+                  let time = cx.motion.bloom().mul_f32(1.8);
+                  let Some((r, q)) = self.spot(p).and_then(|s| Some((s.r, s.glow?))) else { return Ok(()) };
+                  if time.is_zero() {
+                      return Ok(());
+                  }
+                  let (host, above): (_, Visual) = match self.part(p) {
+                      Some(b) => (b.scroller.clone(), b.hover.visual.cast()?),
+                      _ => (self.root.clone(), self.chrome.visual.cast()?),
+                  };
+                  let centre = ((r.x + r.w / 2.0) * k, (r.y + r.h / 2.0) * k);
+                  let v = play::bloom(cx.gfx, px(r, k), q * k, centre, cx.st.pal.accent.alpha(0.4), time)?;
+                  host.Children()?.InsertAbove(&v, &above)?;
+                  self.gone.push((host, v.cast()?, Instant::now() + time));
+                  Ok(())
+              }
+
+              pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+          """)
+          sub("crates/shell/src/input.rs", """        if let Some((_, slot, place)) = hit {
+                      let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+                      if let (Slot::Bar(i), true)""", """        if let Some((_, slot, place)) = hit {
+                      let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                          if let Some(p) = place {
+                              let _ = s.page.ripple(cx, p);
+                          }
+                          s.page.hover(cx, place)
+                      });
+                      if let (Slot::Bar(i), true)""")
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked -p smooth-shell
       - uses: actions/upload-artifact@v4
