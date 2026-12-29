@@ -60,6 +60,45 @@ jobs:
                           s.page.hover(cx, place)
                       });
                       if let (Slot::Bar(i), true)""")
+
+          # no glass under the bar: only the icons and their shadows
+          gl = "crates/compose/src/glass.rs"
+          sub(gl, "    /// Only what is in it can be seen, because it lies on glass that is there for several.\n", """    /// No panel, no line: what is in it floats on the wallpaper.
+              pub fn ghost(&self, on: bool) -> Result<()> {
+                  if self.backdrop.IsVisible()? != on {
+                      return Ok(());
+                  }
+                  let parts: [Visual; 5] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.veil.cast()?, self.rim.cast()?];
+                  parts.iter().try_for_each(|v| v.SetIsVisible(!on))
+              }
+              /// Only what is in it can be seen, because it lies on glass that is there for several.
+          """)
+          gf = "crates/compose/src/gfx.rs"
+          s = open(gf, encoding="utf-8").read()
+          assert s.count("impl Layer {") == 1
+          sub(gf, "impl Layer {", """impl Layer {
+              /// A soft shadow in the shape of what is painted. It moves and grows with it.
+              pub fn shade(&self, k: f32) -> windows::core::Result<()> {
+                  let shadow = self.gfx.compositor.CreateDropShadow()?;
+                  shadow.SetMask(&self.brush)?;
+                  shadow.SetBlurRadius(9.0 * k)?;
+                  shadow.SetOffset(windows_numerics::Vector3 { X: 0.0, Y: 4.0 * k, Z: 0.0 })?;
+                  shadow.SetOpacity(0.7)?;
+                  self.visual.SetShadow(&shadow)
+              }
+          """)
+          sub(sf, "    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {\n        let k = cx.scale;\n", """    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+                  let k = cx.scale;
+                  let island = matches!(w, What::Island(_));
+                  glass.ghost(island)?;
+                  if island {
+                      self.chrome.shade(k)?;
+                  }
+          """)
+          sub(sf, "                        holder.Children()?.InsertAtTop(&l.visual)?;\n                        kids.InsertAtTop(&holder)?;\n", """                        holder.Children()?.InsertAtTop(&l.visual)?;
+                                  kids.InsertAtTop(&holder)?;
+                                  l.shade(k)?;
+          """)
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked -p smooth-shell
       - uses: actions/upload-artifact@v4
