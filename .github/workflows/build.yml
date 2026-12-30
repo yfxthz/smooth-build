@@ -101,6 +101,15 @@ jobs:
                                   kids.InsertAtTop(&holder)?;
                                   l.shade(k)?;
           """))
+      - name: Island corners
+        shell: python
+        run: |
+          p = "crates/shell/src/views/mod.rs"
+          s = open(p, encoding="utf-8", newline="").read()
+          old = "round * st.cfg.look.corners / 100.0"
+          assert s.count(old) == 1, "radius line not found"
+          new = "(if matches!(what, What::Island(_)) { h * 0.35 } else { round }) * st.cfg.look.corners / 100.0"
+          open(p, "w", encoding="utf-8", newline="").write(s.replace(old, new))
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --release --locked -p smooth-shell
       - uses: actions/upload-artifact@v4
